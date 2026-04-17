@@ -1,0 +1,566 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.linalg import eigh_tridiagonal
+from scipy.special import erf
+import warnings
+warnings.filterwarnings('ignore')
+
+# Set global font parameters for research-quality plots
+plt.rcParams.update({
+    'font.size': 12,
+    'axes.labelsize': 14,
+    'axes.titlesize': 16,
+    'xtick.labelsize': 12,
+    'ytick.labelsize': 12,
+    'legend.fontsize': 11,
+    'figure.dpi': 150,
+    'savefig.dpi': 300,
+    'savefig.bbox': 'tight',
+    'axes.grid': False,
+    'grid.alpha': 0.0
+})
+
+# Color and line style definitions
+COLORS = {
+    'red': '#E41A1C',
+    'blue': '#377EB8',
+    'orange': '#FF7F00',
+    'black': '#000000',
+    'gray': '#999999'
+}
+
+LINE_STYLES = {
+    'solid': '-',
+    'dashed': '--',
+    'dashdot': '-.',
+    'dotted': ':'
+}
+
+# ============================================================================
+# Figure 1: Conformational Energy Landscapes (Based on Section 2.1 and 2.2)
+# ============================================================================
+
+def morse_potential(q, D, a, q0):
+    """Morse potential: V(q) = D * (exp(-2a(q-q0)) - 2exp(-a(q-q0)))"""
+    x = q - q0
+    return D * (np.exp(-2 * a * x) - 2 * np.exp(-a * x))
+
+def multi_basin_landscape(q, basins, sigma=0.5):
+    """Superposition of Morse basins with Gaussian weighting"""
+    V = np.zeros_like(q)
+    weights = np.zeros_like(q)
+    for D, a, q0 in basins:
+        V_local = morse_potential(q, D, a, q0)
+        weight = np.exp(-(q - q0)**2 / (2 * sigma**2))
+        V += weight * V_local
+        weights += weight
+    return V / weights
+
+# Parameters from Table 1
+D_native = 10.0  # kcal/mol (midpoint of 5-15)
+D_perturbed = 8.0  # kcal/mol (reduced basin depth)
+a_val = 1.0  # Å^-1 (inverse width)
+q_positions = [-3, 0, 3, 6]  # Å (conformational coordinates)
+
+# Generate q space
+q = np.linspace(-5, 9, 1000)
+
+# Unperturbed basins
+basins_unperturbed = [(10.0, a_val, -3), (12.0, a_val, 0), 
+                      (10.0, a_val, 3), (15.0, a_val, 6)]
+V_unperturbed = multi_basin_landscape(q, basins_unperturbed, sigma=0.6)
+
+# Perturbed basins (parasite-induced disorder)
+basins_perturbed = [(6.0, a_val*0.9, -2.5), (8.0, a_val, 0.2), 
+                    (5.0, a_val*0.8, 3.5), (10.0, a_val, 5.5)]
+V_perturbed = multi_basin_landscape(q, basins_perturbed, sigma=0.6)
+
+fig1, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+
+# Subplot A: Low-disorder regime
+ax1.plot(q, V_unperturbed, color=COLORS['blue'], lw=2.5, label='Low disorder')
+ax1.fill_between(q, V_unperturbed, 0, alpha=0.15, color=COLORS['blue'])
+ax1.axhline(y=0, color=COLORS['black'], lw=0.8, alpha=0.5)
+ax1.set_xlabel(r'Reaction coordinate $q$ (Å)', fontweight='bold')
+ax1.set_ylabel(r'Energy $V(q)$ (kcal/mol)', fontweight='bold')
+ax1.set_title('(A) Low-disorder regime: Delocalized dynamics', fontweight='bold')
+ax1.legend(loc='upper right', frameon=False)
+
+# Subplot B: High-disorder regime (parasite-bound)
+ax2.plot(q, V_perturbed, color=COLORS['red'], lw=2.5, label='High disorder')
+ax2.fill_between(q, V_perturbed, 0, alpha=0.15, color=COLORS['red'])
+ax2.axhline(y=0, color=COLORS['black'], lw=0.8, alpha=0.5)
+ax2.set_xlabel(r'Reaction coordinate $q$ (Å)', fontweight='bold')
+ax2.set_ylabel(r'Energy $V(q)$ (kcal/mol)', fontweight='bold')
+ax2.set_title('(B) High-disorder regime: Localized trapping', fontweight='bold')
+ax2.legend(loc='upper right', frameon=False)
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure1_energy_landscapes.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure1_energy_landscapes.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 1 saved: /mnt/data/figure1_energy_landscapes.png/pdf")
+
+# ============================================================================
+# Figure 2: IPR vs Disorder Strength (Based on Section 2.3)
+# ============================================================================
+
+# Parameters from Section 2.3
+t_bar = 2.0  # kcal/mol (midpoint of 1-3)
+sigma_frust = 0.75  # kcal/mol (midpoint of 0.5-1.0)
+sigma_para_range = np.linspace(0, 6, 200)  # kcal/mol
+
+# Total disorder strength (Eq. 8 and 15)
+sigma_epsilon = np.sqrt(sigma_frust**2 + sigma_para_range**2)
+Lambda = sigma_epsilon / t_bar  # Dimensionless disorder parameter (Eq. 32a)
+
+# Localization length (Eq. 29)
+xi = 1.0 / (0.5 * np.log(1 + (sigma_epsilon / t_bar)**2 / 4))
+xi = np.clip(xi, 1.0, 50.0)
+
+# IPR scaling (Eq. 27)
+d_s = 1.65  # Midpoint of 1.5-1.8
+IPR = xi**(-d_s)
+IPR = np.clip(IPR, 0.001, 0.8)
+
+# IPR for delocalized limit (1/N with N=1000)
+N_states = 1000
+IPR_delocalized = 1.0 / N_states * np.ones_like(Lambda)
+
+fig2, (ax2a, ax2b) = plt.subplots(1, 2, figsize=(12, 5))
+
+# Subplot A: Localization length vs disorder strength
+ax2a.plot(Lambda, xi, color=COLORS['blue'], lw=2.5)
+ax2a.axvline(x=1.0, color=COLORS['red'], lw=1.5, linestyle='--', 
+             label=r'Critical threshold $\Lambda_{crit} \sim 1$')
+ax2a.axhline(y=10, color=COLORS['orange'], lw=1.5, linestyle='--', alpha=0.7)
+ax2a.set_xlabel(r'Disorder strength $\Lambda = \sigma_\epsilon / \bar{t}$', fontweight='bold')
+ax2a.set_ylabel(r'Localization length $\xi$ (lattice spacings)', fontweight='bold')
+ax2a.set_title('(A) Localization length collapse', fontweight='bold')
+ax2a.set_yscale('log')
+ax2a.legend(loc='upper right', frameon=False)
+
+# Shade functional regimes
+ax2a.axvspan(0, 1, alpha=0.1, color=COLORS['blue'], label='Functional fluidity')
+ax2a.axvspan(1, max(Lambda), alpha=0.1, color=COLORS['red'], label='Pathological arrest')
+
+# Subplot B: IPR vs disorder strength
+ax2b.plot(Lambda, IPR, color=COLORS['red'], lw=2.5, label='Localized regime')
+ax2b.plot(Lambda, IPR_delocalized, color=COLORS['blue'], lw=2.5, linestyle='--', 
+          label='Delocalized limit')
+ax2b.axvline(x=1.0, color=COLORS['black'], lw=1.5, linestyle='--')
+ax2b.set_xlabel(r'Disorder strength $\Lambda = \sigma_\epsilon / \bar{t}$', fontweight='bold')
+ax2b.set_ylabel(r'$\langle \text{IPR} \rangle$', fontweight='bold')
+ax2b.set_title('(B) Inverse Participation Ratio transition', fontweight='bold')
+ax2b.set_yscale('log')
+ax2b.legend(loc='upper left', frameon=False)
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure2_ipr_localization.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure2_ipr_localization.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 2 saved: /mnt/data/figure2_ipr_localization.png/pdf")
+
+# ============================================================================
+# Figure 3: Anderson Localization Transition (Based on Section 2.2 and 2.3)
+# ============================================================================
+
+# Tight-binding Hamiltonian eigenstates for different disorder strengths
+N_sites = 200
+t = 1.0  # Hopping amplitude
+
+def compute_IPR_vs_disorder(N_sites, t, disorder_range, n_realizations=50):
+    """Compute average IPR for given disorder strengths"""
+    IPR_avg = []
+    IPR_std = []
+    
+    for sigma in disorder_range:
+        ipr_values = []
+        for _ in range(n_realizations):
+            # Diagonal disorder: Gaussian-distributed on-site energies
+            epsilon = np.random.normal(0, sigma, N_sites)
+            
+            # Construct tridiagonal Hamiltonian
+            diag = epsilon
+            off_diag = -t * np.ones(N_sites - 1)
+            
+            # Diagonalize
+            eigenvalues, eigenvectors = eigh_tridiagonal(diag, off_diag)
+            
+            # Compute IPR for each eigenstate
+            ipr_state = np.sum(eigenvectors**4, axis=0)
+            ipr_values.append(np.mean(ipr_state))
+        
+        IPR_avg.append(np.mean(ipr_values))
+        IPR_std.append(np.std(ipr_values))
+    
+    return np.array(IPR_avg), np.array(IPR_std)
+
+# Compute IPR for a range of disorder strengths
+disorder_range = np.linspace(0.1, 5.0, 30)
+IPR_avg, IPR_std = compute_IPR_vs_disorder(N_sites, t, disorder_range, n_realizations=100)
+
+# Analytical prediction (Eq. 27 with d_s=1.65)
+d_s = 1.65
+xi_analytical = 1.0 / (0.5 * np.log(1 + (disorder_range / t)**2 / 4))
+IPR_analytical = xi_analytical**(-d_s)
+IPR_analytical = np.clip(IPR_analytical, 0.01, 0.5)
+
+fig3, ax3 = plt.subplots(1, 1, figsize=(8, 6))
+
+# Numerical results with error bars (shaded region)
+ax3.fill_between(disorder_range, IPR_avg - IPR_std, IPR_avg + IPR_std, 
+                  alpha=0.3, color=COLORS['blue'])
+ax3.plot(disorder_range, IPR_avg, color=COLORS['blue'], lw=2.5, 
+         label='Numerical (tight-binding)')
+
+# Analytical prediction
+ax3.plot(disorder_range, IPR_analytical, color=COLORS['red'], lw=2.5, 
+         linestyle='--', label=r'Analytical: $\langle$IPR$\rangle \sim \xi^{-d_s}$')
+
+# Critical threshold
+ax3.axvline(x=1.0, color=COLORS['black'], lw=1.5, linestyle='-.', 
+            label=r'$\Lambda_{crit} \sim 1$')
+
+# Mark native and parasite regimes
+native_sigma = 0.75 / t  # sigma_frust = 0.75
+ax3.axvspan(0, native_sigma, alpha=0.15, color=COLORS['blue'], 
+            label='Native regime')
+ax3.axvspan(native_sigma, max(disorder_range), alpha=0.15, color=COLORS['red'], 
+            label='Parasite-bound regime')
+
+ax3.set_xlabel(r'Disorder strength $\sigma_\epsilon / t$', fontweight='bold')
+ax3.set_ylabel(r'$\langle \text{IPR} \rangle$', fontweight='bold')
+ax3.set_title('Anderson localization transition in the spliceosomal network', 
+              fontweight='bold')
+ax3.legend(loc='lower right', frameon=False)
+ax3.set_yscale('log')
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure3_anderson_transition.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure3_anderson_transition.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 3 saved: /mnt/data/figure3_anderson_transition.png/pdf")
+
+# ============================================================================
+# Figure 4: Wavepacket Dynamics (MSD and Return Probability - Section 2.4)
+# ============================================================================
+
+def simulate_wavepacket(N_sites, sigma_disorder, t_hop, times, n_realizations=50):
+    """Simulate wavepacket dynamics using eigenbasis expansion"""
+    # Build and diagonalize Hamiltonian
+    epsilon = np.random.normal(0, sigma_disorder, N_sites)
+    diag = epsilon
+    off_diag = -t_hop * np.ones(N_sites - 1)
+    eigenvalues, eigenvectors = eigh_tridiagonal(diag, off_diag)
+    
+    # Initial state: localized at center
+    i0 = N_sites // 2
+    psi0 = np.zeros(N_sites)
+    psi0[i0] = 1.0
+    
+    # Project onto eigenbasis
+    c0 = eigenvectors.T @ psi0
+    
+    # Time evolution
+    msd = np.zeros(len(times))
+    return_prob = np.zeros(len(times))
+    
+    for t_idx, t_val in enumerate(times):
+        # Time evolution operator in eigenbasis
+        phase = np.exp(-1j * eigenvalues * t_val)
+        c_t = c0 * phase
+        
+        # Transform back to site basis
+        psi_t = eigenvectors @ c_t
+        prob = np.abs(psi_t)**2
+        
+        # Mean-square displacement
+        positions = np.arange(N_sites)
+        msd[t_idx] = np.sum((positions - i0)**2 * prob)
+        
+        # Return probability
+        return_prob[t_idx] = prob[i0]
+    
+    return msd, return_prob
+
+# Parameters
+N_sites = 200
+t_hop = 1.0
+times = np.logspace(-1, 3, 100)  # Arbitrary time units
+
+# Simulate for different disorder strengths
+disorder_values = [0.2, 1.0, 3.0]  # sigma/t
+labels = [r'Low disorder ($\Lambda=0.2$)', 
+          r'Critical ($\Lambda=1.0$)', 
+          r'High disorder ($\Lambda=3.0$)']
+colors = [COLORS['blue'], COLORS['orange'], COLORS['red']]
+line_styles = ['solid', 'dashed', 'dashdot']
+
+fig4, (ax4a, ax4b) = plt.subplots(1, 2, figsize=(12, 5))
+
+# Subplot A: Mean-square displacement
+for sigma, label, color, ls in zip(disorder_values, labels, colors, line_styles):
+    msd, _ = simulate_wavepacket(N_sites, sigma, t_hop, times, n_realizations=30)
+    ax4a.loglog(times, msd, color=color, lw=2.5, linestyle=ls, label=label)
+
+# Add reference slopes
+t_ref = np.array([0.1, 100])
+ax4a.loglog(t_ref, t_ref**2, color=COLORS['gray'], lw=1.5, linestyle=':', 
+            label=r'Ballistic ($\sim t^2$)')
+ax4a.loglog(t_ref, t_ref, color=COLORS['gray'], lw=1.5, linestyle='-.', 
+            label=r'Diffusive ($\sim t$)')
+
+ax4a.set_xlabel(r'Time $t$ (arb. units)', fontweight='bold')
+ax4a.set_ylabel(r'Mean-square displacement $\langle r^2(t) \rangle$', fontweight='bold')
+ax4a.set_title('(A) Wavepacket spreading', fontweight='bold')
+ax4a.legend(loc='upper left', frameon=False)
+
+# Subplot B: Return probability
+for sigma, label, color, ls in zip(disorder_values, labels, colors, line_styles):
+    _, return_prob = simulate_wavepacket(N_sites, sigma, t_hop, times, n_realizations=30)
+    ax4b.semilogx(times, return_prob, color=color, lw=2.5, linestyle=ls, label=label)
+
+# Add delocalized limit (1/N)
+ax4b.axhline(y=1/N_sites, color=COLORS['black'], lw=1.5, linestyle=':', 
+             label=r'Delocalized limit ($1/N$)')
+
+ax4b.set_xlabel(r'Time $t$ (arb. units)', fontweight='bold')
+ax4b.set_ylabel(r'Return probability $P_{i_0}(t)$', fontweight='bold')
+ax4b.set_title('(B) Return probability', fontweight='bold')
+ax4b.legend(loc='upper right', frameon=False)
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure4_wavepacket_dynamics.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure4_wavepacket_dynamics.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 4 saved: /mnt/data/figure4_wavepacket_dynamics.png/pdf")
+
+# ============================================================================
+# Figure 5: Phase Diagram (Based on Section 2.5)
+# ============================================================================
+
+# Create phase diagram: d_s (spectral dimension) vs Lambda (disorder strength)
+d_s_range = np.linspace(1.0, 3.0, 200)
+Lambda_range = np.linspace(0, 3, 200)
+D, LAMB = np.meshgrid(d_s_range, Lambda_range)
+
+# Localization phase: all states localized for d_s <= 2
+# For d_s > 2, there is a critical threshold
+Lambda_critical = np.where(D <= 2, 0, 0.5 * (D - 2) + 0.2)
+Phase = np.where(LAMB > Lambda_critical, 1, 0)  # 1 = localized, 0 = delocalized
+
+fig5, ax5 = plt.subplots(1, 1, figsize=(8, 6))
+
+# Contour plot
+contour = ax5.contourf(D, LAMB, Phase, levels=[-0.5, 0.5, 1.5], 
+                        colors=[COLORS['blue'], COLORS['red']], alpha=0.4)
+ax5.contour(D, LAMB, Lambda_critical, levels=[0], colors=COLORS['black'], 
+            linewidths=2.0, linestyles='--', label='Localization boundary')
+
+# Mark spliceosome position
+d_s_spliceosome = 1.65
+Lambda_spliceosome_native = 0.75 / 2.0  # sigma_frust=0.75, t_bar=2.0
+Lambda_spliceosome_parasite = np.sqrt(0.75**2 + 3.5**2) / 2.0  # sigma_para=3.5
+
+ax5.scatter(d_s_spliceosome, Lambda_spliceosome_native, s=150, 
+            color=COLORS['blue'], marker='o', edgecolors='black', 
+            zorder=5, label='Native spliceosome')
+ax5.scatter(d_s_spliceosome, Lambda_spliceosome_parasite, s=150, 
+            color=COLORS['red'], marker='s', edgecolors='black', 
+            zorder=5, label='Parasite-bound')
+
+ax5.set_xlabel(r'Spectral dimension $d_s$', fontweight='bold')
+ax5.set_ylabel(r'Disorder strength $\Lambda = \sigma_\epsilon / \bar{t}$', fontweight='bold')
+ax5.set_title('Phase diagram: Localization vs. delocalization', fontweight='bold')
+
+# Add region labels
+ax5.text(1.5, 2.5, 'Localized\n(Arrested)', ha='center', va='center', 
+         fontsize=12, color=COLORS['red'], fontweight='bold')
+ax5.text(2.5, 0.5, 'Delocalized\n(Functional)', ha='center', va='center', 
+         fontsize=12, color=COLORS['blue'], fontweight='bold')
+
+ax5.legend(loc='upper left', frameon=False)
+ax5.set_xlim(1.0, 3.0)
+ax5.set_ylim(0, 3)
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure5_phase_diagram.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure5_phase_diagram.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 5 saved: /mnt/data/figure5_phase_diagram.png/pdf")
+
+# ============================================================================
+# Figure 6: Eigenstate Localization (Based on Section 2.3)
+# ============================================================================
+
+def compute_eigenstates(N_sites, sigma_disorder, t):
+    """Compute eigenstates for given disorder strength"""
+    epsilon = np.random.normal(0, sigma_disorder, N_sites)
+    diag = epsilon
+    off_diag = -t * np.ones(N_sites - 1)
+    eigenvalues, eigenvectors = eigh_tridiagonal(diag, off_diag)
+    return eigenvalues, eigenvectors
+
+N_sites = 200
+t_hop = 1.0
+disorder_values = [0.2, 1.0, 3.0]
+titles = ['Low disorder', 'Critical disorder', 'High disorder']
+colors = [COLORS['blue'], COLORS['orange'], COLORS['red']]
+
+fig6, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+for idx, (sigma, title, color) in enumerate(zip(disorder_values, titles, colors)):
+    eigenvalues, eigenvectors = compute_eigenstates(N_sites, sigma, t_hop)
+    
+    # Plot a few representative eigenstates
+    site_indices = np.arange(N_sites)
+    
+    # Select eigenstates near the band center
+    mid_idx = N_sites // 2
+    state_indices = [mid_idx - 20, mid_idx, mid_idx + 20]
+    
+    for state_idx in state_indices:
+        prob = eigenvectors[:, state_idx]**2
+        axes[idx].plot(site_indices, prob, lw=1.5, 
+                       alpha=0.7 if state_idx != mid_idx else 1.0,
+                       color=color, linestyle='-' if state_idx == mid_idx else '--')
+    
+    axes[idx].set_xlabel('Conformational state index $i$', fontweight='bold')
+    axes[idx].set_ylabel('Probability $|\\psi_\\alpha(i)|^2$', fontweight='bold')
+    axes[idx].set_title(f'{title}: $\\sigma_\\epsilon/t = {sigma}$', fontweight='bold')
+    axes[idx].set_yscale('log')
+    axes[idx].set_ylim(1e-4, 0.5)
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure6_eigenstate_localization.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure6_eigenstate_localization.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 6 saved: /mnt/data/figure6_eigenstate_localization.png/pdf")
+
+# ============================================================================
+# Figure 7: Return Probability Scaling (Based on Section 2.4)
+# ============================================================================
+
+def compute_return_probability_scaling(N_sites, sigma_disorder, t_hop, n_realizations=50):
+    """Compute long-time return probability as function of disorder"""
+    P_return = []
+    for _ in range(n_realizations):
+        epsilon = np.random.normal(0, sigma_disorder, N_sites)
+        diag = epsilon
+        off_diag = -t_hop * np.ones(N_sites - 1)
+        eigenvalues, eigenvectors = eigh_tridiagonal(diag, off_diag)
+        
+        # Initial state at center
+        i0 = N_sites // 2
+        psi0 = np.zeros(N_sites)
+        psi0[i0] = 1.0
+        
+        # Project onto eigenbasis
+        c0 = eigenvectors.T @ psi0
+        
+        # Long-time return probability (infinite time average)
+        P_inf = np.sum(c0**4)  # Sum of squared overlaps = IPR of initial state
+        P_return.append(P_inf)
+    
+    return np.mean(P_return), np.std(P_return)
+
+disorder_range_fig7 = np.linspace(0.1, 5.0, 30)
+P_return_avg = []
+P_return_std = []
+
+for sigma in disorder_range_fig7:
+    avg, std = compute_return_probability_scaling(N_sites, sigma, t_hop, n_realizations=30)
+    P_return_avg.append(avg)
+    P_return_std.append(std)
+
+fig7, ax7 = plt.subplots(1, 1, figsize=(8, 6))
+
+ax7.fill_between(disorder_range_fig7, 
+                  np.array(P_return_avg) - np.array(P_return_std),
+                  np.array(P_return_avg) + np.array(P_return_std),
+                  alpha=0.3, color=COLORS['blue'])
+ax7.plot(disorder_range_fig7, P_return_avg, color=COLORS['blue'], lw=2.5)
+
+# Delocalized limit (1/N)
+ax7.axhline(y=1/N_sites, color=COLORS['gray'], lw=1.5, linestyle='--', 
+            label=f'Delocalized limit ($1/N$)')
+ax7.axhline(y=0.1, color=COLORS['red'], lw=1.5, linestyle='-.', 
+            label='Localized regime')
+
+ax7.set_xlabel(r'Disorder strength $\sigma_\epsilon / t$', fontweight='bold')
+ax7.set_ylabel(r'Long-time return probability $P_{i_0}(\infty)$', fontweight='bold')
+ax7.set_title('Return probability as signature of localization', fontweight='bold')
+ax7.legend(loc='upper left', frameon=False)
+ax7.set_yscale('log')
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure7_return_probability.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure7_return_probability.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 7 saved: /mnt/data/figure7_return_probability.png/pdf")
+
+# ============================================================================
+# Figure 8: Disorder Parameter Dependence (Based on Table 3)
+# ============================================================================
+
+# Parameters from Table 3
+sigma_frust_values = [0.5, 0.75, 1.0]  # kcal/mol
+sigma_para_range = np.linspace(0, 6, 200)
+
+fig8, (ax8a, ax8b) = plt.subplots(1, 2, figsize=(12, 5))
+
+# Subplot A: Total disorder vs parasite contribution
+for sigma_f in sigma_frust_values:
+    sigma_total = np.sqrt(sigma_f**2 + sigma_para_range**2)
+    label = rf'$\sigma_{{\epsilon,\text{{frust}}}} = {sigma_f}$ kcal/mol'
+    ax8a.plot(sigma_para_range, sigma_total, lw=2.5, 
+              color=COLORS['blue' if sigma_f == 0.75 else 'orange'],
+              linestyle='solid' if sigma_f == 0.75 else 'dashed',
+              label=label)
+
+ax8a.axhline(y=2.0, color=COLORS['red'], lw=1.5, linestyle='--', 
+             label=r'$\bar{t} = 2$ kcal/mol (hopping scale)')
+ax8a.set_xlabel(r'Parasite-induced disorder $\sigma_{\epsilon,\text{para}}$ (kcal/mol)', 
+                fontweight='bold')
+ax8a.set_ylabel(r'Total disorder $\sigma_\epsilon$ (kcal/mol)', fontweight='bold')
+ax8a.set_title('(A) Total disorder from frustration + parasite', fontweight='bold')
+ax8a.legend(loc='upper left', frameon=False)
+
+# Subplot B: Disorder ratio Lambda vs parasite contribution
+t_bar = 2.0  # kcal/mol
+for sigma_f in sigma_frust_values:
+    sigma_total = np.sqrt(sigma_f**2 + sigma_para_range**2)
+    Lambda_val = sigma_total / t_bar
+    label = rf'$\sigma_{{\epsilon,\text{{frust}}}} = {sigma_f}$ kcal/mol'
+    ax8b.plot(sigma_para_range, Lambda_val, lw=2.5,
+              color=COLORS['blue' if sigma_f == 0.75 else 'orange'],
+              linestyle='solid' if sigma_f == 0.75 else 'dashed',
+              label=label)
+
+ax8b.axhline(y=1.0, color=COLORS['red'], lw=1.5, linestyle='--', 
+             label=r'Critical threshold $\Lambda_{crit} = 1$')
+ax8b.set_xlabel(r'Parasite-induced disorder $\sigma_{\epsilon,\text{para}}$ (kcal/mol)', 
+                fontweight='bold')
+ax8b.set_ylabel(r'Disorder ratio $\Lambda = \sigma_\epsilon / \bar{t}$', fontweight='bold')
+ax8b.set_title('(B) Disorder ratio crossing critical threshold', fontweight='bold')
+ax8b.legend(loc='upper left', frameon=False)
+
+plt.tight_layout()
+plt.savefig('/mnt/data/figure8_disorder_parameter.png', dpi=300, bbox_inches='tight')
+plt.savefig('/mnt/data/figure8_disorder_parameter.pdf', bbox_inches='tight')
+plt.show()
+print("Figure 8 saved: /mnt/data/figure8_disorder_parameter.png/pdf")
+
+print("\n" + "="*60)
+print("All figures generated successfully!")
+print("="*60)
+print("\nFigure summary:")
+print("  Fig 1: Energy landscapes (low vs high disorder)")
+print("  Fig 2: Localization length and IPR vs disorder strength")
+print("  Fig 3: Anderson localization transition (numerical + analytical)")
+print("  Fig 4: Wavepacket dynamics (MSD and return probability)")
+print("  Fig 5: Phase diagram (spectral dimension vs disorder)")
+print("  Fig 6: Eigenstate localization profiles")
+print("  Fig 7: Return probability scaling")
+print("  Fig 8: Disorder parameter dependence on parasite contribution")
